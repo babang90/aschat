@@ -35,6 +35,21 @@ Gunakan alamat LAN komputer dan port yang ditampilkan. Browser HP memerlukan HTT
 npm run build
 ```
 
+## Android
+
+The Android wrapper opens the live Aschat website and needs an internet connection. It requests camera or microphone access only when a call or voice recording needs it.
+
+```powershell
+cd android
+.\gradlew.bat :app:assembleDebug
+```
+
+The debug APK is written to `android/app/build/outputs/apk/debug/app-debug.apk`. To install it on a USB-debugging-enabled phone:
+
+```powershell
+& "$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe" install -r app\build\outputs\apk\debug\app-debug.apk
+```
+
 ## GitHub Pages
 
 Workflow `.github/workflows/pages.yml` menerbitkan Aschat saat ada push ke branch `main`. Sebelum deploy, tambahkan dua repository secrets melalui **Settings → Secrets and variables → Actions**:
