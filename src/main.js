@@ -5,10 +5,12 @@ async function initialize() {
   const appShell = document.querySelector('.app-shell');
   const authScreen = document.querySelector('#auth-screen');
   const demoBanner = document.querySelector('#demo-banner');
+  const statusStrip = document.querySelector('.status-strip');
 
   if (!config.VITE_SUPABASE_URL || !config.VITE_SUPABASE_ANON_KEY) {
     appShell.hidden = false;
     demoBanner.hidden = false;
+    statusStrip.hidden = true;
     document.querySelector('#signout-button').hidden = true;
     await import('../app.js');
     return;
@@ -26,6 +28,14 @@ async function initialize() {
   const authStatus = document.querySelector('#auth-status');
   const emailForm = document.querySelector('#email-form');
   const nameField = document.querySelector('#name-field');
+  const statusListEl = document.querySelector('#status-list');
+  const statusComposer = document.querySelector('#status-composer');
+  const statusForm = document.querySelector('#status-form');
+  const statusFormMessage = document.querySelector('#status-form-message');
+  const statusViewer = document.querySelector('#status-viewer');
+  const statusImage = document.querySelector('#status-image');
+  const statusVideo = document.querySelector('#status-video');
+  const statusViewerText = document.querySelector('#status-viewer-text');
   const colors = [
     'linear-gradient(145deg,#ffa977,#e86b8b)',
     'linear-gradient(145deg,#5fc4cb,#3b7dd9)',
@@ -41,6 +51,10 @@ async function initialize() {
   let messages = [];
   let toastTimer;
   let messageChannel;
+  let statusChannel;
+  let statusGroups = [];
+  let currentStatusGroup;
+  let currentStatusIndex = 0;
   let signalChannels = [];
   let recorder;
   let recordingStream;
@@ -159,6 +173,203 @@ async function initialize() {
     `).join('');
   }
 
+  function renderStatuses() {
+    if (!user) {
+      statusListEl.innerHTML = '<p class="status-empty">Masuk untuk melihat status.</p>';
+      return;
+    }
+    const ownGroup = statusGroups.find((group) => group.userId === user.id);
+    const ownStatus = ownGroup?.items.length > 0;
+    const ownName = user.user_metadata?.display_name || 'Saya';
+    const ownButton = `
+      <button type="button" class="status-user" data-status-owner="${escapeHtml(user.id)}" role="listitem" aria-label="${ownStatus ? 'Lihat status saya' : 'Buat status'}">
+        <span class="status-avatar${ownStatus ? ' has-stories' : ''}">${escapeHtml(displayInitials(ownName).slice(0, 1))}<span class="status-add-mark" aria-hidden="true">+</span></span>
+        <span class="status-name">Status saya</span>
+      </button>`;
+    const peerButtons = statusGroups.filter((group) => group.userId !== user.id).map((group) => `
+      <button type="button" class="status-user" data-status-owner="${escapeHtml(group.userId)}" role="listitem" aria-label="Lihat status ${escapeHtml(group.name)}">
+        <span class="status-avatar has-stories" style="background:${escapeHtml(group.color)}">${escapeHtml(displayInitials(group.name).slice(0, 1))}</span>
+        <span class="status-name">${escapeHtml(group.name)}</span>
+      </button>`).join('');
+    statusListEl.innerHTML = ownButton + peerButtons;
+  }
+
+  async function loadStatuses() {
+    if (!user) return;
+    const { data, error } = await supabase
+      .from('statuses')
+      .select('id, user_id, content, media_path, media_type, created_at, expires_at')
+      .gt('expires_at', new Date().toISOString())
+      .order('created_at', { ascending: true });
+    if (error) {
+      console.error('Status tidak dapat dimuat.', error);
+      toast(`Status gagal dimuat: ${error.message}`);
+      return;
+    }
+    const groups = new Map();
+    for (const status of data || []) {
+      let group = groups.get(status.user_id);
+      if (!group) {
+        const peer = conversations.find((conversation) => conversation.peerId === status.user_id);
+        group = {
+          userId: status.user_id,
+          name: status.user_id === user.id
+            ? user.user_metadata?.display_name || 'Saya'
+            : peer?.name || 'Teman Aschat',
+          color: peer?.color || colors[0],
+          items: []
+        };
+        groups.set(status.user_id, group);
+      }
+      group.items.push(status);
+    }
+    statusGroups = [...groups.values()];
+    renderStatuses();
+  }
+
+  function openStatusComposer() {
+    statusForm.reset();
+    statusFormMessage.textContent = '';
+    statusFormMessage.classList.remove('error');
+    statusComposer.hidden = false;
+    document.querySelector('#status-text').focus();
+  }
+
+  function closeStatusComposer() {
+    statusComposer.hidden = true;
+    statusForm.reset();
+    statusFormMessage.textContent = '';
+    statusFormMessage.classList.remove('error');
+  }
+
+  function closeStatusViewer() {
+    statusVideo.pause();
+    statusVideo.removeAttribute('src');
+    statusVideo.load();
+    statusImage.removeAttribute('src');
+    statusViewer.hidden = true;
+    currentStatusGroup = null;
+  }
+
+  async function renderCurrentStatus() {
+    const status = currentStatusGroup?.items[currentStatusIndex];
+    if (!status) return;
+    statusImage.hidden = true;
+    statusVideo.hidden = true;
+    statusViewerText.hidden = true;
+    statusImage.removeAttribute('src');
+    statusVideo.pause();
+    statusVideo.removeAttribute('src');
+    statusVideo.load();
+    document.querySelector('#status-author').textContent = currentStatusGroup.name;
+    document.querySelector('#status-time').textContent = new Intl.DateTimeFormat('id-ID', {
+      dateStyle: 'medium', timeStyle: 'short'
+    }).format(new Date(status.created_at));
+    document.querySelector('#status-position').textContent =
+      `${currentStatusIndex + 1} dari ${currentStatusGroup.items.length}`;
+    document.querySelector('#status-previous').disabled = currentStatusIndex === 0;
+    document.querySelector('#status-next').textContent =
+      currentStatusIndex === currentStatusGroup.items.length - 1 ? 'Selesai' : 'Berikutnya';
+    if (status.content) {
+      statusViewerText.textContent = status.content;
+      statusViewerText.hidden = false;
+    }
+    if (!status.media_path) return;
+    const { data, error } = await supabase.storage
+      .from('aschat-status')
+      .createSignedUrl(status.media_path, 300);
+    if (error) {
+      console.error('Media status tidak dapat dibuka.', error);
+      toast(`Media status gagal dimuat: ${error.message}`);
+      return;
+    }
+    if (status.media_type.startsWith('video/')) {
+      statusVideo.src = data.signedUrl;
+      statusVideo.hidden = false;
+    } else {
+      statusImage.src = data.signedUrl;
+      statusImage.hidden = false;
+    }
+  }
+
+  async function openStatusViewer(ownerId) {
+    currentStatusGroup = statusGroups.find((group) => group.userId === ownerId);
+    if (!currentStatusGroup) return;
+    currentStatusIndex = 0;
+    statusViewer.hidden = false;
+    await renderCurrentStatus();
+  }
+
+  async function submitStatus(event) {
+    event.preventDefault();
+    const content = document.querySelector('#status-text').value.trim();
+    const file = document.querySelector('#status-file').files[0];
+    const allowedTypes = new Map([
+      ['image/jpeg', 'jpg'],
+      ['image/png', 'png'],
+      ['image/webp', 'webp'],
+      ['image/gif', 'gif'],
+      ['video/mp4', 'mp4'],
+      ['video/webm', 'webm']
+    ]);
+    if (!content && !file) {
+      statusFormMessage.textContent = 'Tulis teks atau pilih foto/video.';
+      statusFormMessage.classList.add('error');
+      return;
+    }
+    if (file && !allowedTypes.has(file.type)) {
+      statusFormMessage.textContent = 'Format media tidak didukung. Pilih JPG, PNG, WebP, GIF, MP4, atau WebM.';
+      statusFormMessage.classList.add('error');
+      return;
+    }
+    if (file && file.size > 20 * 1024 * 1024) {
+      statusFormMessage.textContent = 'Ukuran foto atau video maksimal 20 MB.';
+      statusFormMessage.classList.add('error');
+      return;
+    }
+    const button = document.querySelector('#status-submit');
+    button.disabled = true;
+    statusFormMessage.textContent = 'Membagikan status...';
+    statusFormMessage.classList.remove('error');
+    const id = crypto.randomUUID();
+    let mediaPath = null;
+    if (file) {
+      mediaPath = `${user.id}/${id}.${allowedTypes.get(file.type)}`;
+      const { error: uploadError } = await supabase.storage
+        .from('aschat-status')
+        .upload(mediaPath, file, { contentType: file.type, upsert: false });
+      if (uploadError) {
+        console.error('Media status tidak dapat diunggah.', uploadError);
+        button.disabled = false;
+        statusFormMessage.textContent = `Gagal mengunggah media: ${uploadError.message}`;
+        statusFormMessage.classList.add('error');
+        return;
+      }
+    }
+    const { error } = await supabase.from('statuses').insert({
+      id,
+      user_id: user.id,
+      content: content || null,
+      media_path: mediaPath,
+      media_type: file?.type || null
+    });
+    if (error) {
+      console.error('Status tidak dapat disimpan.', error);
+      if (mediaPath) {
+        const { error: cleanupError } = await supabase.storage.from('aschat-status').remove([mediaPath]);
+        if (cleanupError) console.error('Media status sementara gagal dibersihkan.', cleanupError);
+      }
+      button.disabled = false;
+      statusFormMessage.textContent = `Gagal membagikan status: ${error.message}`;
+      statusFormMessage.classList.add('error');
+      return;
+    }
+    button.disabled = false;
+    closeStatusComposer();
+    await loadStatuses();
+    toast('Status dibagikan dan akan hilang setelah 24 jam.');
+  }
+
   function renderHeader() {
     const conversation = activeConversation();
     const name = document.querySelector('#header-name');
@@ -255,6 +466,21 @@ async function initialize() {
     }
   }
 
+  function subscribeToStatuses() {
+    if (statusChannel) return;
+    statusChannel = supabase.channel('status-updates')
+      .on('postgres_changes', {
+        event: '*', schema: 'public', table: 'statuses'
+      }, () => {
+        void loadStatuses();
+      })
+      .subscribe((status) => {
+        if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+          toast('Koneksi Status terputus. Muat ulang untuk memperbarui.');
+        }
+      });
+  }
+
   async function loadConversations(selectFirst = true) {
     const { data, error } = await supabase.rpc('get_my_conversations');
     if (error) {
@@ -305,6 +531,7 @@ async function initialize() {
     activeId = data;
     appShell.classList.add('chat-open');
     await loadConversations(false);
+    await loadStatuses();
     document.querySelector('#message-input').focus();
   }
 
@@ -582,14 +809,21 @@ async function initialize() {
   async function startApp(authenticatedUser) {
     user = authenticatedUser;
     if (!user) {
+      user = null;
       if (messageChannel) await supabase.removeChannel(messageChannel);
       messageChannel = null;
+      if (statusChannel) await supabase.removeChannel(statusChannel);
+      statusChannel = null;
       await Promise.all(signalChannels.map((item) => supabase.removeChannel(item.channel)));
       signalChannels = [];
       if (callState) await closeCall(false);
       setAuthView(false);
       conversations = [];
       messages = [];
+      statusGroups = [];
+      renderStatuses();
+      closeStatusComposer();
+      closeStatusViewer();
       return;
     }
     setAuthView(true);
@@ -598,6 +832,8 @@ async function initialize() {
     profileButton.textContent = displayInitials(label).slice(0, 1);
     profileButton.title = label;
     await loadConversations();
+    await loadStatuses();
+    subscribeToStatuses();
   }
 
   updateAuthMode();
@@ -615,6 +851,37 @@ async function initialize() {
   });
   document.querySelector('#search-input').addEventListener('input', renderList);
   document.querySelector('[data-action="new-chat"]').addEventListener('click', () => { void createConversation(); });
+  statusListEl.addEventListener('click', (event) => {
+    const button = event.target.closest('[data-status-owner]');
+    if (!button) return;
+    const group = statusGroups.find((item) => item.userId === button.dataset.statusOwner);
+    if (!group?.items.length) openStatusComposer();
+    else void openStatusViewer(group.userId);
+  });
+  document.querySelector('#status-compose-open').addEventListener('click', openStatusComposer);
+  document.querySelector('#status-composer-close').addEventListener('click', closeStatusComposer);
+  document.querySelector('#status-form').addEventListener('submit', (event) => { void submitStatus(event); });
+  document.querySelector('#status-viewer-close').addEventListener('click', closeStatusViewer);
+  document.querySelector('#status-previous').addEventListener('click', () => {
+    if (currentStatusIndex === 0) return;
+    currentStatusIndex -= 1;
+    void renderCurrentStatus();
+  });
+  document.querySelector('#status-next').addEventListener('click', () => {
+    if (!currentStatusGroup) return;
+    if (currentStatusIndex >= currentStatusGroup.items.length - 1) {
+      closeStatusViewer();
+      return;
+    }
+    currentStatusIndex += 1;
+    void renderCurrentStatus();
+  });
+  statusComposer.addEventListener('click', (event) => {
+    if (event.target === statusComposer) closeStatusComposer();
+  });
+  statusViewer.addEventListener('click', (event) => {
+    if (event.target === statusViewer) closeStatusViewer();
+  });
   document.querySelector('.filter-button').addEventListener('click', () => {
     document.querySelector('#search-input').focus();
     toast('Cari chat berdasarkan nama kontak.');
@@ -683,6 +950,8 @@ async function initialize() {
   document.addEventListener('keydown', (event) => {
     if (event.key === 'Escape') {
       emojiPicker.hidden = true;
+      if (!statusComposer.hidden) closeStatusComposer();
+      if (!statusViewer.hidden) closeStatusViewer();
       appShell.classList.remove('chat-open');
     }
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {

@@ -69,6 +69,15 @@
           <input id="search-input" type="search" placeholder="Cari percakapan..." autocomplete="off" />
           <kbd>Ctrl K</kbd>
         </label>
+        <section class="status-strip" aria-label="Status">
+          <div class="status-strip-heading">
+            <h2>Status</h2>
+            <button type="button" id="status-compose-open">Tambah</button>
+          </div>
+          <div class="status-list" id="status-list" role="list">
+            <p class="status-empty">Belum ada status.</p>
+          </div>
+        </section>
         <div class="list-heading">
           <div><h1>Pesan</h1><span class="online-count"><i></i> 4 teman online</span></div>
           <button class="filter-button" aria-label="Filter chat" title="Filter chat">
@@ -130,6 +139,42 @@
         </div>
       </section>
     </main>
+    <section class="status-modal" id="status-composer" hidden>
+      <form class="status-card" id="status-form" role="dialog" aria-modal="true" aria-labelledby="status-form-title">
+        <header class="status-card-header">
+          <h2 id="status-form-title">Buat status</h2>
+          <button type="button" class="status-close" id="status-composer-close" aria-label="Tutup">×</button>
+        </header>
+        <label for="status-text">Tulis sesuatu</label>
+        <textarea id="status-text" maxlength="700" placeholder="Apa yang sedang kamu pikirkan?" rows="4"></textarea>
+        <label for="status-file">Foto atau video (maks. 20 MB)</label>
+        <input id="status-file" type="file" accept="image/jpeg,image/png,image/webp,image/gif,video/mp4,video/webm" />
+        <p class="status-form-hint">Status hanya terlihat oleh kontak chat dan hilang setelah 24 jam.</p>
+        <p class="status-form-message" id="status-form-message" role="status" aria-live="polite"></p>
+        <button class="status-submit" id="status-submit" type="submit">Bagikan status</button>
+      </form>
+    </section>
+    <section class="status-modal" id="status-viewer" hidden>
+      <div class="status-viewer-card" role="dialog" aria-modal="true" aria-label="Lihat status">
+        <header class="status-viewer-header">
+          <div>
+            <strong id="status-author"></strong>
+            <time id="status-time"></time>
+          </div>
+          <button type="button" class="status-close" id="status-viewer-close" aria-label="Tutup">×</button>
+        </header>
+        <div class="status-viewer-content">
+          <img id="status-image" alt="Foto status" hidden />
+          <video id="status-video" controls playsinline hidden></video>
+          <p id="status-viewer-text" hidden></p>
+        </div>
+        <nav class="status-viewer-navigation" aria-label="Status berikutnya">
+          <button type="button" id="status-previous">Sebelumnya</button>
+          <span id="status-position"></span>
+          <button type="button" id="status-next">Berikutnya</button>
+        </nav>
+      </div>
+    </section>
     <div class="toast" id="toast" role="status" aria-live="polite"></div>
     <section class="call-overlay" id="call-overlay" aria-label="Panggilan" hidden>
       <button class="call-close" id="call-close" aria-label="Akhiri panggilan">
